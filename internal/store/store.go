@@ -167,12 +167,20 @@ func (s *Store) persist() error {
 		return err
 	}
 	w := bufio.NewWriter(f)
-	defer w.Flush()
 	defer f.Close()
 
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(snap); err != nil {
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmpPath, s.dataPath)
