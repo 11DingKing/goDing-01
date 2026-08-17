@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"log"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -55,7 +56,9 @@ func (s *Service) CreateVoyage(req CreateVoyageRequest) (*voyage.Voyage, error) 
 		return nil, err
 	}
 	s.store.SaveVoyage(v)
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
@@ -158,7 +161,9 @@ func (s *Service) LockBookings(reqs []LockBookingRequest) ([]LockResult, error) 
 		s.store.GetOrCreateTempLog(b.ID)
 		results[idx] = LockResult{Booking: b}
 	}
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, err
+	}
 	return results, nil
 }
 
@@ -193,7 +198,9 @@ func (s *Service) ConfirmBooking(bookingID, powerCircuitID string) (*booking.Boo
 	if err := b.Confirm(powerCircuitID); err != nil {
 		return nil, err
 	}
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
@@ -214,7 +221,9 @@ func (s *Service) CancelBooking(bookingID string, now time.Time) (*booking.Booki
 		return nil, err
 	}
 	v.ReleaseReefer(b.ContainerCount)
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
@@ -230,7 +239,9 @@ func (s *Service) LoadCargo(bookingID string) error {
 	if err := b.Load(); err != nil {
 		return err
 	}
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -244,7 +255,9 @@ func (s *Service) StartTransit(bookingID string) error {
 	if err := b.StartTransit(); err != nil {
 		return err
 	}
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -264,7 +277,9 @@ func (s *Service) DischargeCargo(bookingID string, now time.Time) error {
 	}
 	ho := handover.New(s.nextID("handover"), bookingID, port, now)
 	s.store.SaveHandover(ho)
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -283,7 +298,9 @@ func (s *Service) CompleteHandover(bookingID string, now time.Time) (*handover.H
 	if b, ok := s.store.GetBooking(bookingID); ok {
 		_ = b.CompleteHandover()
 	}
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, err
+	}
 	return ho, nil
 }
 
@@ -305,7 +322,9 @@ func (s *Service) RecordTemperature(bookingID string, seg temperature.Segment, t
 	for i := range log.Readings {
 		if log.Readings[i].Segment == seg && log.Readings[i].Timestamp.Equal(ts) {
 			alerts := log.CheckBreaches(time.Now().UTC())
-			s.store.Save()
+			if err := s.store.Save(); err != nil {
+				return nil, nil, err
+			}
 			return &log.Readings[i], alerts, nil
 		}
 	}
@@ -322,7 +341,9 @@ func (s *Service) RecordTemperature(bookingID string, seg temperature.Segment, t
 		return nil, nil, err
 	}
 	alerts := log.CheckBreaches(time.Now().UTC())
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, nil, err
+	}
 	return &reading, alerts, nil
 }
 
@@ -343,7 +364,9 @@ func (s *Service) ReportRecorderDisconnect(bookingID string) error {
 	defer s.store.Unlock()
 	log := s.store.GetOrCreateTempLog(bookingID)
 	log.SwitchToBackup()
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -355,7 +378,9 @@ func (s *Service) RecoverTemperatureData(bookingID string) (int, error) {
 		return 0, fmt.Errorf("temperature log for booking %s not found", bookingID)
 	}
 	filled := log.FillMissingWithAverage()
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return 0, err
+	}
 	return filled, nil
 }
 
@@ -437,7 +462,9 @@ func (s *Service) SignReceipt(bookingID string, now time.Time) (*DamageReport, e
 		return nil, err
 	}
 	report := s.assessDamageUnlocked(bookingID)
-	s.store.Save()
+	if err := s.store.Save(); err != nil {
+		return nil, err
+	}
 	return report, nil
 }
 
@@ -452,7 +479,9 @@ func (s *Service) CheckTemperatureBreaches(now time.Time) []temperature.Alert {
 		raised = append(raised, log.CheckBreaches(now)...)
 	}
 	if len(raised) > 0 {
-		s.store.Save()
+		if err := s.store.Save(); err != nil {
+			log.Printf("persist temperature breach alerts: %v", err)
+		}
 	}
 	return raised
 }
@@ -469,7 +498,9 @@ func (s *Service) CheckHandoverTimeouts(now time.Time) []*handover.Handover {
 		}
 	}
 	if len(overdue) > 0 {
-		s.store.Save()
+		if err := s.store.Save(); err != nil {
+			log.Printf("persist handover timeouts: %v", err)
+		}
 	}
 	return overdue
 }

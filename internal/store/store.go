@@ -139,13 +139,18 @@ type snapshot struct {
 }
 
 // Save serialises the entire state to the data file. Must be called under the
-// write lock.
-func (s *Store) Save() {
-	_ = s.persist()
+// write lock. It returns nil only once a complete snapshot has been flushed to
+// disk and atomically swapped into place, so a nil result means the data is
+// durable; any write, flush, sync or close failure is surfaced to the caller.
+func (s *Store) Save() error {
+	return s.persist()
 }
 
-// persist streams the snapshot into a temporary file and swaps it into place so
-// that readers never observe a half-written state file.
+// persist streams the snapshot into a temporary file, flushes and syncs it, and
+// only then renames it into place so that readers never observe a half-written
+// state file. The flush, sync and close happen before the rename: deferring
+// them would let the rename land while data still sits in the bufio buffer,
+// leaving the file empty or truncated even though the function returned nil.
 func (s *Store) persist() error {
 	if s.dataPath == "" {
 		return nil
@@ -166,14 +171,30 @@ func (s *Store) persist() error {
 	if err != nil {
 		return err
 	}
-	w := bufio.NewWriter(f)
-	defer w.Flush()
-	defer f.Close()
 
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(snap); err != nil {
-		return err
+	// Encode into the bufio writer, push every byte through to the file, and
+	// fsync before closing. Each step is checked; on any failure the temp file
+	// is removed so a later Save starts clean.
+	writeErr := func() error {
+		w := bufio.NewWriter(f)
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(snap); err != nil {
+			return err
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		return f.Sync()
+	}()
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = os.Remove(tmpPath)
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return closeErr
 	}
 	return os.Rename(tmpPath, s.dataPath)
 }
